@@ -1238,7 +1238,10 @@ class URDF(URDFTypeWithMesh):
         lazy_load_meshes : bool
             If true, meshes will only loaded when requested by a function call.
             This dramatically speeds up loading time for the URDF but may lead
-            to unexpected timing mid-program when the meshes have to be loaded
+            to unexpected timing mid-program when the meshes have to be loaded.
+            A ``package://`` mesh whose package cannot be found only raises
+            when that mesh is accessed, so kinematics-only use does not need
+            the package.
 
         Returns
         -------

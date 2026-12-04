@@ -15,6 +15,7 @@ from urchin.utils import (
     get_filename,
     load_meshes,
     parse_origin,
+    resolve_package_uri,
     unparse_origin,
 )
 
@@ -312,7 +313,11 @@ class Mesh(URDFTypeWithMesh):
         that represent this object.
         """
         if self.lazy_filename is not None and self._meshes is None:
-            self.meshes = self._load_and_combine_meshes(self.lazy_filename, self.combine)
+            fn = self.lazy_filename
+            if fn.startswith("package://"):
+                # The package was not found when the URDF was loaded.
+                fn = resolve_package_uri(fn)
+            self.meshes = self._load_and_combine_meshes(fn, self.combine)
         # At this point meshes should be loaded or assigned
         return self._meshes or []
 
@@ -359,7 +364,14 @@ class Mesh(URDFTypeWithMesh):
         scale_val = np.fromstring(scale_attr, sep=" ", dtype=np.float64) if scale_attr else None
 
         # Resolve actual file for loading
-        fn = get_filename(path, filename_attr)
+        try:
+            fn = get_filename(path, filename_attr)
+        except ValueError:
+            if not (lazy_load_meshes and filename_attr.startswith("package://")):
+                raise
+            # Lazy meshes may never be read (e.g. kinematics-only use), so an
+            # unresolvable package URI only raises once the mesh is accessed.
+            fn = filename_attr
         combine = node.getparent().getparent().tag == Collision._TAG
         if not lazy_load_meshes:
             meshes = cls._load_and_combine_meshes(fn, combine)
