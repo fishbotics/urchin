@@ -1,5 +1,6 @@
 import os
 
+import numpy as np
 import pytest
 import trimesh
 
@@ -249,6 +250,65 @@ def test_urdf_load_with_package_meshes_lazy(tmp_path, ros_package_path):
     (link,) = robot.links
     # lazy meshes are only loaded (and the URI resolved) on first access
     assert len(link.visuals[0].geometry.meshes) == 1
+
+
+def test_urdf_load_lazy_keeps_resolved_filename(tmp_path, ros_package_path):
+    robot = _load_robot(tmp_path, lazy_load_meshes=True)
+    mesh = robot.links[0].visuals[0].geometry.mesh
+    assert mesh.lazy_filename == str(ros_package_path / "test_pkg" / "meshes" / "box.stl")
+
+
+URDF_WITH_PACKAGE_MESH_AND_JOINT = """<robot name="r">
+  <link name="base"><visual><geometry>
+    <mesh filename="package://my_description/meshes/base.stl"/>
+  </geometry></visual></link>
+  <link name="tip"/>
+  <joint name="j" type="revolute">
+    <parent link="base"/><child link="tip"/><axis xyz="0 0 1"/>
+    <limit lower="-1" upper="1" effort="1" velocity="1"/>
+  </joint>
+</robot>
+"""
+
+
+def test_urdf_load_lazy_with_unknown_package(tmp_path, monkeypatch):
+    # Regression test for #43: kinematics-only use of a ROS-style URDF outside
+    # a ROS environment must not need the packages its meshes live in.
+    monkeypatch.delenv("ROS_PACKAGE_PATH", raising=False)
+    monkeypatch.delenv("AMENT_PREFIX_PATH", raising=False)
+    urdf_path = tmp_path / "r.urdf"
+    urdf_path.write_text(URDF_WITH_PACKAGE_MESH_AND_JOINT)
+
+    robot = URDF.load(str(urdf_path), lazy_load_meshes=True)
+    fk = robot.link_fk(cfg={"j": 0.5}, link="tip")
+    expected = [[np.cos(0.5), -np.sin(0.5)], [np.sin(0.5), np.cos(0.5)]]
+    np.testing.assert_allclose(fk[:2, :2], expected)
+
+    # The package is still required once the mesh itself is needed.
+    with pytest.raises(ValueError, match="my_description"):
+        robot.links[0].visuals[0].geometry.meshes
+
+
+def test_urdf_load_lazy_resolves_package_on_access(tmp_path, monkeypatch):
+    monkeypatch.delenv("ROS_PACKAGE_PATH", raising=False)
+    monkeypatch.delenv("AMENT_PREFIX_PATH", raising=False)
+    robot = _load_robot(tmp_path, lazy_load_meshes=True)
+
+    entry = tmp_path / "ros_ws" / "src"
+    _make_package_mesh(entry / "test_pkg")
+    monkeypatch.setenv("ROS_PACKAGE_PATH", str(entry))
+    (mesh,) = robot.links[0].visuals[0].geometry.meshes
+    assert mesh.volume == pytest.approx(0.1 * 0.2 * 0.3)
+
+
+def test_urdf_load_lazy_with_malformed_package_uri(tmp_path, ros_package_path):
+    urdf_path = tmp_path / "bad.urdf"
+    urdf_path.write_text(
+        URDF_WITH_PACKAGE_MESH.replace("package://test_pkg/meshes/box.stl", "package://test_pkg")
+    )
+    robot = URDF.load(str(urdf_path), lazy_load_meshes=True)
+    with pytest.raises(ValueError, match="Invalid package URI"):
+        robot.links[0].visuals[0].geometry.meshes
 
 
 def test_urdf_load_with_unknown_package(tmp_path, ros_package_path):
